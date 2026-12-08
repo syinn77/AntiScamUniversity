@@ -272,7 +272,7 @@
    #as-log-panel button:first-child{background:#41658a;color:#fff;}
    #as-log-panel button:disabled{opacity:.55;cursor:default;}
    #as-log-panel .as-log-note{font-size:13px;line-height:1.4;color:#c7d4e3;margin:0;overflow-wrap:anywhere;}
-   #as-log-entry{position:fixed;z-index:20;background:#233753ed;color:#fff;font-size:14px;display:none;max-width:140px;}
+   #as-log-entry{position:fixed;z-index:20;background:#fffaf2;color:#705846;border:1.5px solid #a58b75;border-radius:6px;box-shadow:0 1px 3px #52392833;font-weight:700;display:none;max-width:none;min-height:0;padding:0 4px;white-space:nowrap;line-height:1.1;}
    @media (orientation:landscape) and (min-width:560px){
     #as-log-panel .as-log-grid{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);}
    }
@@ -294,8 +294,14 @@
   entry.style.display='block';
   entry.textContent=SceneManager._scene instanceof Scene_Title?'上次資料補傳':'資料管理';
   // Anchor to the actual scaled game canvas, not to the logical 816×624 coordinates.
-  entry.style.right=Math.max(12,Math.round(window.innerWidth-r.right+10))+'px';
-  entry.style.bottom=Math.max(12,Math.round(window.innerHeight-r.bottom+10))+'px';
+  const scale=r.width/Math.max(1,Graphics.width);
+  const title=SceneManager._scene instanceof Scene_Title;
+  const inset=Math.max(6,Math.round(12*scale));
+  entry.style.width=Math.max(title?94:65,Math.round((title?180:140)*scale))+'px';
+  entry.style.height=Math.max(24,Math.round(36*scale))+'px';
+  entry.style.fontSize=Math.max(11,Math.round(17*scale))+'px';
+  entry.style.right=Math.max(0,Math.round(window.innerWidth-r.right+inset))+'px';
+  entry.style.bottom=Math.max(0,Math.round(window.innerHeight-r.bottom+inset))+'px';
  }
  function render(){
   if(!panel)return;let d;try{d=last();}catch{}

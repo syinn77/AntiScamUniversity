@@ -1,6 +1,6 @@
 /*:
  * @target MZ
- * @plugindesc v1.0 防詐大學｜情境圖片閱讀器：適應畫面、放大、拖曳、捲動
+ * @plugindesc v1.1 防詐大學｜情境圖片閱讀器：適應畫面、放大、拖曳、捲動
  * @author AntiScam University
  * @orderAfter AntiScamKit
  * @orderAfter LearningLog
@@ -24,7 +24,7 @@
  * @default 情境資料
  *
  * @help
- * ScamPictureViewer.js v1.0
+ * ScamPictureViewer.js v1.1
  * 使用方式：
  *  1. 顯示圖片（例如 #1，Q01_Ticket）。
  *  2. 插件命令 → ScamPictureViewer → 開啟圖片閱讀模式。
@@ -35,6 +35,7 @@
  * 100% 代表適應畫面；可放大至 400%（相對於適應畫面）。
  * 滾輪放大縮小、Shift+滾輪上下捲動；拖曳圖片或使用捲軸。
  * 方向鍵移動、+/- 縮放、0 適應畫面、Enter/Esc 關閉。
+ * 手機：雙指縮放、單指拖曳；保留原本按鈕操作。
  * 僅支援地圖事件，請勿由並行處理事件重複呼叫。
  * 此插件不記錄學習行為、不修改圖片或遊戲變數。
  * LearningLog 的 IV/CI/VE 等指令仍由劇情事件設定。
@@ -171,7 +172,7 @@
             b.addEventListener("click",e=>{e.preventDefault();fn();}); return b;
         }
         const s={root,scene:SceneManager._scene,name:pic.name(),zoom:100,ready:false,failed:false,
-                 bitmap:ImageManager.loadPicture(pic.name()),image:el("canvas","display:block;flex:none;max-width:none;max-height:none;touch-action:pan-x pan-y;image-rendering:auto;box-shadow:0 3px 12px #0005")};
+                 bitmap:ImageManager.loadPicture(pic.name()),image:el("canvas","display:block;flex:none;max-width:none;max-height:none;touch-action:none;image-rendering:auto;box-shadow:0 3px 12px #0005")};
         s.minus=button("－",()=>zoomBy(s,-25));
         s.plus=button("＋",()=>zoomBy(s,25));
         s.percent=el("span","min-width:58px;text-align:center;font-weight:bold;font-variant-numeric:tabular-nums","100%");
@@ -179,11 +180,11 @@
         const quit=button("關閉 ✕",()=>close(s));
         quit.style.background="#eadbcc";
         bar.append(heading,s.minus,s.percent,s.plus,s.fit,quit);
-        s.view=el("div","flex:1;min-height:0;position:relative;overflow:auto;background:#55483e;border:2px solid #a58b75;border-radius:10px;overscroll-behavior:contain;touch-action:pan-x pan-y;scrollbar-gutter:stable");
+        s.view=el("div","flex:1;min-height:0;position:relative;overflow:auto;background:#55483e;border:2px solid #a58b75;border-radius:10px;overscroll-behavior:contain;touch-action:none;scrollbar-gutter:stable");
         s.stage=el("div","position:relative;display:flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:100%;min-height:100%");
         s.status=el("div","padding:24px;color:#fff7eb;text-align:center;max-width:90%","正在載入圖片…");
         s.stage.appendChild(s.status); s.view.appendChild(s.stage);
-        const foot=el("div","flex:0 0 32px;display:flex;align-items:center;justify-content:center;box-sizing:border-box;background:#fffaf2;border:2px solid #a58b75;border-radius:9px;font-size:14px;white-space:nowrap","滾輪：縮放　拖曳／方向鍵：移動　Shift＋滾輪：捲動　Enter／Esc：關閉");
+        const foot=el("div","flex:0 0 32px;display:flex;align-items:center;justify-content:center;box-sizing:border-box;background:#fffaf2;border:2px solid #a58b75;border-radius:9px;font-size:14px;white-space:nowrap",(navigator.maxTouchPoints>0 ? "雙指：縮放　單指：拖曳　點擊關閉返回" : "滾輪：縮放　拖曳／方向鍵：移動　Shift＋滾輪：捲動　Enter／Esc：關閉"));
         root.append(bar,s.view,foot);
         // Do not let browser events reach MZ's document-level input listeners.
         for (const type of ["mousedown","mousemove","mouseup","click","dblclick","touchstart","touchmove","touchend","touchcancel","pointerdown","pointermove","pointerup","pointercancel","contextmenu","wheel"]) {
@@ -224,6 +225,64 @@
             drag=null;s.image.style.cursor=s.zoom>100?"grab":"default";
         }
         for(const type of ["pointerup","pointercancel","lostpointercapture"])s.image.addEventListener(type,endDrag);
+        // Mobile gestures: use local game coordinates, not physical screen pixels.
+        let gesture=null;
+        function touchPoints(e) {
+            const v=s.view, r=v.getBoundingClientRect();
+            return Array.from(e.touches)
+                .filter(t=>v.contains(t.target))
+                .sort((a,b)=>a.identifier-b.identifier)
+                .slice(0,2)
+                .map(t=>({
+                    id:t.identifier,
+                    x:(t.clientX-r.left)*v.offsetWidth/Math.max(1,r.width)-v.clientLeft,
+                    y:(t.clientY-r.top)*v.offsetHeight/Math.max(1,r.height)-v.clientTop
+                }));
+        }
+        function measure(points) {
+            if(!points.length)return null;
+            const a=points[0], b=points[1];
+            return b?{key:a.id+":"+b.id,x:(a.x+b.x)/2,y:(a.y+b.y)/2,
+                      d:Math.hypot(a.x-b.x,a.y-b.y)}:
+                     {key:String(a.id),x:a.x,y:a.y,d:0};
+        }
+        function resetGesture(e) {
+            const p=measure(touchPoints(e));
+            gesture=p?{...p,zoom:s.zoom,geometry:s.geometry}:null;
+        }
+        s.view.addEventListener("touchstart",e=>{
+            if(e.cancelable)e.preventDefault();
+            resetGesture(e);
+        },{passive:false});
+        s.view.addEventListener("touchmove",e=>{
+            if(e.cancelable)e.preventDefault();
+            if(!s.ready)return;
+            const p=measure(touchPoints(e));
+            if(!p){gesture=null;return;}
+            if(!gesture||gesture.key!==p.key||gesture.geometry!==s.geometry){
+                gesture={...p,zoom:s.zoom,geometry:s.geometry};
+                return;
+            }
+            let zoom=gesture.zoom;
+            if(p.d>0&&gesture.d>0){
+                zoom=clamp(zoom*p.d/gesture.d,100,400);
+                layout(s,zoom,gesture.x,gesture.y);
+            }
+            if(s.zoom>100){
+                s.view.scrollLeft+=gesture.x-p.x;
+                s.view.scrollTop+=gesture.y-p.y;
+            }
+            gesture={...p,zoom,geometry:s.geometry};
+        },{passive:false});
+        s.view.addEventListener("touchend",resetGesture,{passive:false});
+        s.view.addEventListener("touchcancel",()=>{gesture=null;},{passive:false});
+        // Prevent Safari's own page zoom only while gesturing over the picture.
+        for(const type of ["gesturestart","gesturechange","gestureend"]){
+            s.view.addEventListener(type,e=>{
+                if(e.cancelable)e.preventDefault();
+                e.stopPropagation();
+            },{passive:false});
+        }
         active=s; guard=0; clearInput();
         document.body.appendChild(root);
         sync(s);updateButtons(s);poll(s);
