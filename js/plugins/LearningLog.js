@@ -206,13 +206,19 @@
  const name='LearningLog', p=PluginManager.parameters(name), version=String(p.version||'dev-0.2'), endpoint=String(p.endpoint||'').trim(), classCode=String(p.classCode||'').trim();
  const prefix='AntiScam.LearningLog.v2.', codes=new Set(['EX','IV','CI','VE','HU','AD','RD','FV','KR']);
  const columns=['event_id','student_id','session_id','version','sequence','timestamp','level','attempt','kind','code','detail','trigger','hint_seen','verification_type','first_verification_type','choice','score','amount','money_kind','balance'];
- let session=null, currentLevel=0, busy=false, pendingFull=false, panel=null, status='尚未檢查', verified=null, storageOK=true;
+ let session=null, currentLevel=0, busy=false, pendingFull=new Set(), panel=null, status='尚未檢查', verified=null, storageOK=true;
  const id=()=>typeof crypto!=='undefined' && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'-'+Math.random().toString(36).slice(2);
  const fail=m=>{throw Error(m);};
  const clone=x=>JSON.parse(JSON.stringify(x));
  function save(){if(!session)return;try{localStorage.setItem(prefix+session.session_id,JSON.stringify(session));localStorage.setItem(prefix+'last',session.session_id);storageOK=true;}catch(e){storageOK=false;status='本機寫入失敗，請立即下載備份';console.error(e);}render();}
  function last(){if(session)return session;const k=localStorage.getItem(prefix+'last');if(!k)fail('尚無紀錄');return JSON.parse(localStorage.getItem(prefix+k));}
- function start(student){if(busy)fail('上傳中，請先完成或稍後再開始');const sid=String(student||'').trim();if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(sid))fail('研究編號須為 1–40 個英數、底線或連字號');session={student_id:sid,session_id:id(),version,started_at:new Date().toISOString(),levels:{},events:[],acked:[],completed:[]};currentLevel=0;verified=null;status='新遊玩';save();append('start');return session.session_id;}
+ function start(student){const sid=String(student||'').trim().padStart(2,'0');if(!/^(0[1-9]|[1-9][0-9])$/.test(sid))fail('研究編號須為01–99');session={student_id:sid,session_id:id(),version,started_at:new Date().toISOString(),levels:{},events:[],acked:[],completed:[]};currentLevel=0;verified=null;status='新遊玩';save();append('start');return session.session_id;}
+ function selfAssessment(phase,value){
+  if(!session||!['pre','post'].includes(phase)||![1,2,3,4].includes(Number(value)))fail('自評格式錯誤');
+  if(session.events.some(r=>r.kind==='self_assessment'&&r.detail===phase))return;
+  append('self_assessment',{detail:phase,choice:['','非常可能','有可能','應該不會','絕對不會'][Number(value)],score:'',trigger:'player'});
+  void sync(false);
+ }
  function state(){if(!session||!currentLevel)fail('先開始紀錄並設定關卡');return session.levels[currentLevel];}
  function level(n){if(!session)fail('先開始新遊玩');n=Number(n);if(!Number.isInteger(n)||n<1||n>13)fail('關卡需為1–13');currentLevel=n;session.levels[n] ||= {attempt:1,hintSeen:false,decided:false,firstVerification:''};save();}
  function append(kind,fields={}){if(!session)fail('先開始新遊玩');const s=session.levels[currentLevel],seq=session.events.length+1;
@@ -225,14 +231,58 @@
  function money(kind,amount,detail=''){state();amount=num(amount);if(!['loss','parents','restaurant','library','reward','withdrawal'].includes(kind)||amount===''||(kind==='loss'?amount>0:amount<0))fail('資金類別或正負值錯誤');return append('money',{money_kind:kind,amount,detail:String(detail),balance:typeof $gameVariables!=='undefined'?$gameVariables.value(2):''});}
  function endLevel(){state();if(!session.completed.includes(currentLevel)){session.completed.push(currentLevel);append('level_end');}void sync(false);}
  function finish(score='',balance=''){if(!session)fail('尚無遊玩');if(!session.events.some(r=>r.kind==='finish'))append('finish',{score:num(score),balance:num(balance)});show();void sync(true);}
- async function request(records){if(!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(endpoint)||!classCode)fail('請設定 /exec 網址與班級代碼');const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),25000);try{const res=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({classCode,records}),redirect:'follow',credentials:'omit',signal:ctrl.signal});if(!res.ok)fail('HTTP '+res.status);const out=await res.json();if(!out.ok||!Array.isArray(out.ack))fail(out.error||'雲端未確認');return new Set(out.ack);}finally{clearTimeout(timer);}}
- async function sync(full=false){if(!endpoint||!classCode){status='開發試玩：未設定後台，請下載本機 ZIP 備份';save();return;}if(busy){if(full)pendingFull=true;return;}if(!session){try{session=last();}catch(e){status=e.message;render();return;}}busy=true;verified=null;status=full?'逐筆向後端核對資料…':'同步中…';render();const target=session, snapshot=target.events.slice();try{const prior=new Set(target.acked), rows=full?snapshot:snapshot.filter(r=>!prior.has(r.event_id));const confirmed=new Set();for(let i=0;i<rows.length;i+=80){const batch=rows.slice(i,i+80), ack=await request(batch);for(const r of batch){if(!ack.has(r.event_id))fail('雲端未確認 '+r.event_id);prior.add(r.event_id);confirmed.add(r.event_id);}target.acked=[...prior];save();}if(full&&confirmed.size===snapshot.length&&target.events.length===snapshot.length){verified=snapshot.length;status='後端逐筆確認通過（本次 '+verified+' 筆）；個別檔案位置仍以雲端為準';}else status=target.events.length===prior.size?'待傳資料已確認；可再執行完整檢查':'有新增資料，待下次同步';}catch(e){status='未能確認完整上傳：'+e.message+'；請補傳或下載';console.warn('[LearningLog]',e);}finally{busy=false;save();render();if(pendingFull){pendingFull=false;void sync(true);}}}
+ async function request(records){if(!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(endpoint)||!classCode)fail('請設定 /exec 網址與班級代碼');const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),25000);try{const res=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({classCode,records}),redirect:'follow',credentials:'omit',signal:ctrl.signal});if(!res.ok)fail('HTTP '+res.status);const out=await res.json();if(!out.ok||!Array.isArray(out.ack))fail(out.error||'雲端未確認');return {ack:new Set(out.ack),number:out.sessionNumber};}finally{clearTimeout(timer);}}
+ function storeSession(d){
+  try{localStorage.setItem(prefix+d.session_id,JSON.stringify(d));storageOK=true;}
+  catch(e){storageOK=false;status='本機寫入失敗，請立即下載備份';console.error(e);}
+ }
+ function pendingSessions(){
+  const list=[];
+  for(let i=0;i<localStorage.length;i++){
+   const k=localStorage.key(i);
+   if(!k||!k.startsWith(prefix)||k===prefix+'last')continue;
+   try{const d=JSON.parse(localStorage.getItem(k));if(d&&Array.isArray(d.events)&&Array.isArray(d.acked)&&d.events.length>d.acked.length)list.push(d);}catch(e){}
+  }
+  return list;
+ }
+ async function sync(full=false, older=false, requested=null){
+  if(!endpoint||!classCode){status='尚未連線至雲端，請下載 ZIP 備份';render();return;}
+  let target;
+  try{target=requested?(session?.session_id===requested?session:JSON.parse(localStorage.getItem(prefix+requested))):older?null:last();}catch(e){}
+  if(!requested&&!target)target=pendingSessions()[0];
+  if(busy){if(full&&target)pendingFull.add(target.session_id);return;}
+  if(!target){status='沒有待補傳的紀錄';render();return;}
+  if(session&&target.session_id===session.session_id)target=session;
+  busy=true;verified=null;status=full?'正在核對學習紀錄…':'正在同步…';render();
+  const snapshot=target.events.slice(), prior=new Set(target.acked), confirmed=new Set();
+  try{
+   const rows=full?snapshot:snapshot.filter(r=>!prior.has(r.event_id));
+   for(let i=0;i<rows.length;i+=80){
+    const batch=rows.slice(i,i+80), out=await request(batch);
+    if(Number.isInteger(out.number)&&out.number>0)target.session_number=out.number;
+    for(const r of batch){if(!out.ack.has(r.event_id))fail('雲端未確認 '+r.event_id);prior.add(r.event_id);confirmed.add(r.event_id);}
+    target.acked=[...prior];storeSession(target);
+   }
+   if(full&&confirmed.size===snapshot.length&&target.events.length===snapshot.length){verified={sessionId:target.session_id,count:snapshot.length};status=target.session_id===last().session_id?'雲端核對成功（'+snapshot.length+' 筆）':'先前遊玩資料核對成功';}
+   else status=target.events.length===prior.size?'待傳資料已成功儲存':'有新增資料，待下次同步';
+  }catch(e){status='尚未確認完整上傳：'+e.message+'；可補傳或下載備份';console.warn('[LearningLog]',e);}
+  finally{busy=false;storeSession(target);render();if(pendingFull.size){const next=pendingFull.values().next().value;pendingFull.delete(next);void sync(true,true,next);}}
+ }
+ async function syncPending(){
+  if(busy)return;
+  const pending=pendingSessions();
+  for(const d of pending){
+   // Current scene is never switched while older records are uploaded.
+   if(session&&d.session_id===session.session_id){await sync(false);continue;}
+   await sync(false,true,d.session_id);
+  }
+ }
  function cell(v){let s=String(v??'');if(typeof v==='string'&&/^[\s]*[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';}
  function csv(rows){return '\uFEFF'+[columns.join(','),...rows.map(r=>columns.map(k=>cell(r[k])).join(','))].join('\r\n');}
  function sequences(d){return [...new Set(d.events.map(r=>r.level).filter(Boolean))].map(l=>l+': '+d.events.filter(r=>r.level===l&&r.code).map(r=>r.code).join(' ')).join('\n');}
  // ZIP STORE (no compression), UTF-8; no external libraries.
  function zip(files){const enc=new TextEncoder(),parts=[],central=[];let off=0,cs=0;function crc(a){let c=0xffffffff;for(const b of a){c^=b;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;}function header(n){const a=new Uint8Array(n),v=new DataView(a.buffer);return [a,(o,x)=>v.setUint16(o,x,true),(o,x)=>v.setUint32(o,x,true)];}for(const [filename,text] of Object.entries(files)){const f=enc.encode(filename),a=enc.encode(text),c=crc(a),[h,w,d]=header(30),[z,x,y]=header(46);d(0,0x04034b50);w(4,20);w(6,2048);w(12,33);d(14,c);d(18,a.length);d(22,a.length);w(26,f.length);y(0,0x02014b50);x(4,20);x(6,20);x(8,2048);x(14,33);y(16,c);y(20,a.length);y(24,a.length);x(28,f.length);y(42,off);parts.push(h,f,a);central.push(z,f);off+=h.length+f.length+a.length;cs+=z.length+f.length;}const [e,w,d]=header(22);d(0,0x06054b50);w(8,Object.keys(files).length);w(10,Object.keys(files).length);d(12,cs);d(16,off);return new Blob([...parts,...central,e],{type:'application/zip'});}
- function backup(){const d=last(),r=d.events,blob=zip({'behavior_log.csv':csv(r.filter(x=>x.code)),'decision_log.csv':csv(r.filter(x=>['AD','RD'].includes(x.code))),'financial_log.csv':csv(r.filter(x=>x.kind==='money')),'game_result.csv':csv(r.filter(x=>x.kind==='finish')),'behavior_sequence.txt':sequences(d),'raw_data.json':JSON.stringify(d,null,2),'upload_status.json':JSON.stringify({acked:d.acked,verified:verified,local:r.length,status},null,2)});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=d.student_id+'_'+d.session_id+'_LearningLog.zip';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);return blob;}
+ function backup(){const d=last(),r=d.events,blob=zip({'behavior_log.csv':csv(r.filter(x=>x.code)),'decision_log.csv':csv(r.filter(x=>['AD','RD'].includes(x.code))),'financial_log.csv':csv(r.filter(x=>x.kind==='money')),'game_result.csv':csv(r.filter(x=>x.kind==='finish')),'self_assessment.csv':csv(r.filter(x=>x.kind==='self_assessment')),'behavior_sequence.txt':sequences(d),'raw_data.json':JSON.stringify(d,null,2),'upload_status.json':JSON.stringify({acked:d.acked,verified:verified,local:r.length,status},null,2)});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=d.student_id+'_'+(d.session_number?'第'+String(d.session_number).padStart(2,'0')+'次':'待確認_'+d.session_id)+'_學習歷程.zip';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);return blob;}
 
  // UI only: no change to event IDs, CSV columns, upload payload or study scoring.
  let entry=null, closeGuard=0;
@@ -292,26 +342,26 @@
   if(!allowed){entry.style.display='none';return;}
   const r=canvas.getBoundingClientRect();
   entry.style.display='block';
-  entry.textContent=SceneManager._scene instanceof Scene_Title?'上次資料補傳':'資料管理';
+  entry.textContent='⚙';entry.title='學習資料管理';
   // Anchor to the actual scaled game canvas, not to the logical 816×624 coordinates.
   const scale=r.width/Math.max(1,Graphics.width);
   const title=SceneManager._scene instanceof Scene_Title;
   const inset=Math.max(6,Math.round(12*scale));
-  entry.style.width=Math.max(title?94:65,Math.round((title?180:140)*scale))+'px';
+  entry.style.width=Math.max(24,Math.round(36*scale))+'px';
   entry.style.height=Math.max(24,Math.round(36*scale))+'px';
-  entry.style.fontSize=Math.max(11,Math.round(17*scale))+'px';
+  entry.style.fontSize=Math.max(15,Math.round(24*scale))+'px';
   entry.style.right=Math.max(0,Math.round(window.innerWidth-r.right+inset))+'px';
   entry.style.bottom=Math.max(0,Math.round(window.innerHeight-r.bottom+inset))+'px';
  }
  function render(){
   if(!panel)return;let d;try{d=last();}catch{}
-  panel.querySelector('pre').textContent=d?`研究編號：${d.student_id}\n本機紀錄：${d.events.length} 筆\n後端確認筆數：${d.acked.length} 筆\n本次完整核對：${verified===d.events.length?'通過（後端回覆）':'未確認'}\n完成關卡：${d.completed.length}/13\n本機儲存：${storageOK?'正常':'失敗，請立即匯出'}\n${status}`:'尚無遊玩資料';
+  panel.querySelector('pre').textContent=d?`研究編號：${d.student_id}\n遊玩次數：${d.session_number?'第 '+String(d.session_number).padStart(2,'0')+' 次':'待雲端確認'}\n遊玩狀態：${d.completed.length===13&&d.events.some(r=>r.kind==='finish')?'完整通關':'尚未完成'}\n本機紀錄：${d.events.length} 筆\n後端確認筆數：${d.acked.length} 筆\n本次完整核對：${verified?.sessionId===d.session_id&&verified.count===d.events.length?'通過（後端回覆）':'未確認'}\n待上傳：${d.events.length-d.acked.length} 筆\n完成關卡：${d.completed.length}/13\n本機儲存：${storageOK?'正常':'失敗，請立即匯出'}\n${status}`:'尚無遊玩資料';
   for(const b of panel.querySelectorAll('button[data-sync]'))b.disabled=busy||!d;
   panel.querySelector('button[data-backup]').disabled=!d;
-  const c=panel.querySelector('button[data-close]');c.disabled=busy;c.textContent=busy?'同步中，完成後可關閉':'關閉';
+  const c=panel.querySelector('button[data-close]');c.disabled=false;c.textContent=busy?'關閉（繼續同步）':'關閉';
  }
  function closePanel(){
-  if(!panel||busy)return;
+  if(!panel)return;
   panel.remove();panel=null;clearGameInput();closeGuard=2;
  }
  function show(){
@@ -320,17 +370,18 @@
   panel=document.createElement('div');panel.id='as-log-panel';
   panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-labelledby','as-log-title');stopGameEvents(panel);
   const dialog=document.createElement('div');dialog.className='as-log-dialog';
-  const h=document.createElement('h2');h.id='as-log-title';h.textContent='學習歷程資料管理（測試版）';
+  const h=document.createElement('h2');h.id='as-log-title';h.textContent='學習歷程資料管理';
   const grid=document.createElement('div');grid.className='as-log-grid';
   const pre=document.createElement('pre');pre.setAttribute('aria-live','polite');
   const actions=document.createElement('div');actions.className='as-log-actions';
   function btn(label,fn,kind){const b=document.createElement('button');b.type='button';b.textContent=label;b.dataset[kind]='1';b.onclick=()=>{try{fn();}catch(e){status=e.message;render();}};actions.appendChild(b);}
   btn('逐筆核對並補傳全部資料',()=>sync(true),'sync');
   btn('補傳待同步資料',()=>sync(false),'sync');
+  btn('補傳先前遊玩資料',()=>syncPending(),'sync');
   btn('下載 ZIP 備份',backup,'backup');
   btn('關閉',closePanel,'close');
   const note=document.createElement('p');note.className='as-log-note';
-  note.textContent=SceneManager._scene instanceof Scene_Title?'上次本機資料可補傳或備份，但不能恢復遊戲進度。請由研究者操作。':'本面板供資料檢查、補傳與備份使用。確認筆數以後端回覆為準；如有疑問請通知研究者。';
+  note.textContent=SceneManager._scene instanceof Scene_Title?'上次本機資料可補傳或備份，但不能恢復遊戲進度。請由研究者操作。':'本面板供資料檢查、補傳與備份使用。同步時可關閉視窗繼續遊戲，請勿關閉遊戲程式或網頁。確認筆數以後端回覆為準。';
   grid.append(pre,actions);dialog.append(h,grid,note);panel.appendChild(dialog);document.body.appendChild(panel);
   panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closePanel();}});
   render();
@@ -349,8 +400,8 @@
  const _wait=Game_Interpreter.prototype.updateWaitMode;
  Game_Interpreter.prototype.updateWaitMode=function(){if(this._waitMode==='asLogPanel'){if(panel)return true;this._waitMode='';Input.clear();TouchInput.clear();return false;}return _wait.apply(this,arguments);};
  const key=String(p.hotkey??'F8');document.addEventListener('keydown',e=>{if(key&&e.key===key&&!e.repeat){e.preventDefault();e.stopImmediatePropagation();if(panel||manualAllowed())show();}},true);
- const interval=Number(p.interval??30);if(interval>0&&endpoint&&classCode)setInterval(()=>{if(session&&session.events.length>session.acked.length)void sync(false);},Math.max(10,interval)*1000);
- window.addEventListener('online',()=>{if(session)void sync(false);});
- document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&session&&session.events.length>session.acked.length)void sync(false);});
- window.LearningLog=Object.freeze({start,level,log,decision,auxDecision,retry,money,endLevel,finish,sync,show,backup,panelOpen:()=>!!panel,data:()=>clone(last()),csv:()=>csv(last().events),zip});
+ const interval=Number(p.interval??30);if(interval>0&&endpoint&&classCode)setInterval(()=>{if(!busy)void syncPending();},Math.max(10,interval)*1000);
+ window.addEventListener('online',()=>{if(!busy)void syncPending();});
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!busy)void syncPending();});
+ window.LearningLog=Object.freeze({start,selfAssessment,level,log,decision,auxDecision,retry,money,endLevel,finish,sync,show,backup,panelOpen:()=>!!panel,data:()=>clone(last()),csv:()=>csv(last().events),zip});
 })();

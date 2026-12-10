@@ -182,15 +182,15 @@
         const target = targetName();
         return target ? "找" + target + "說話" : "探索場景";
     }
-    function markerEvent() {
-        if (!s(SW_INTRO) || s(13)) return null;
-        const state = guidance();
-        if (state && state.markerMode === "off") return null;
-        if (state && state.markerMode === "manual") {
-            const e = $gameMap.event(state.eventId);
-            return e && !e._erased && e.event() && e.page() ? e : null;
-        }
-        return targetEvent();
+    const stageMaps={4:1,3:2,5:3,11:4,8:5,9:6,6:7,7:8,12:9,10:10,13:11,14:12,2:13};
+    function markerEvents() {
+        if (!s(SW_INTRO) || !$gameMap) return [];
+        const n=stageMaps[$gameMap.mapId()];
+        if (!n || s(n)) return [];
+        if (!s(24+n)) { const e=targetEvent(); return e?[e]:[]; }
+        return $gameMap.events().filter(e=>validEvent(e) && e.page().trigger===0 &&
+          e.list().some(c=>c.code===357 && c.parameters[0]==="LearningLog" &&
+              ["log","decision","auxDecision"].includes(c.parameters[1])));
     }
     PluginManager.registerCommand("AntiScamKit", "setTask", function(args) {
         const state = guidance(true);
@@ -226,10 +226,9 @@
         _mapUpdate.call(this);
         if(this._antiCard){handleReport(this);return;}
         this._antiTick = (this._antiTick || 0) + 1;
-        if (this._antiTick % 100 === 20 && $gameMap && !$gameMap.isEventRunning() &&
+        if (this._antiTick % 12 === 0 && $gameMap && !$gameMap.isEventRunning() &&
             !$gameMessage.isBusy() && !HUD.blocked(this)) {
-            const e = markerEvent();
-            if (e && !e.isBalloonPlaying()) $gameTemp.requestBalloon(e, 1);
+            for (const e of markerEvents()) if (!e.isBalloonPlaying()) $gameTemp.requestBalloon(e, 1);
         }
     };
 
@@ -388,8 +387,8 @@
 
     // ---- 學期成果報告 v1.4（原始計分唯讀；高清文字） ----
     function tierName(score) {
-        return score >= 85 ? "識詐教官" : score >= 65 ? "警覺市民" :
-            score >= 45 ? "高風險群" : "詐團 VIP";
+        return score >= 85 ? "校園防詐達人" : score >= 65 ? "識詐守護者" :
+            score >= 45 ? "識詐探索者" : "識詐見習生";
     }
     const REPORT = {
         ink:"#584638", muted:"#806d5b", paper:"#fffaf1", line:"#d6c5b2",
@@ -461,7 +460,7 @@
             ["個資外洩",s(22),"曾提供敏感資料","未觸發個資外洩"],
             ["接單群組",s(23),"曾留在群組，觸發延遲風險","未觸發留群後果"],
             ["帳戶警示",s(21),"曾交付提款卡，帳戶遭警示","未觸發帳戶警示"],
-            ["海外求職",s(24),"曾面臨重大風險，已完成反思","未觸發海外重大風險"],
+            ["海外求職",s(24),"曾面臨重大風險，已閱讀後果","未觸發海外重大風險"],
             ["室友結果",s(11)&&v(15)===0,room,room]
         ];
     }
@@ -538,8 +537,8 @@
             reportPanel(b,414,125,358,145);
             reportText(b,"開場自評｜受騙可能性",52,139,342,32,19,"center",p.muted);
             reportText(b,self,52,182,342,53,31,"center",p.ink,true);
-            reportText(b,"本次遊戲表現",422,139,342,32,19,"center",p.muted);
-            reportText(b,score+" / 100",422,182,342,53,36,"center",p.ink,true);
+            reportText(b,"結束自評｜受騙可能性",422,139,342,32,19,"center",p.muted);
+            reportText(b,["未作答","非常可能","有可能","應該不會","絕對不會"][v(55)]||"未作答",422,182,342,53,31,"center",p.ink,true);
             reportLines(b,"還記得學期開始時的看法嗎？經歷這些情境後，你是否有了不同的想法？",55,286,704,21,32,p.ink,3);
             reportLines(b,"這是遊戲內的決策表現，不代表真實生活中的受騙機率，也不是前後測成效。",55,356,704,18,25,p.muted,3);
             reportPanel(b,44,421,728,101);
