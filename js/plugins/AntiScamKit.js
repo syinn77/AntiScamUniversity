@@ -502,7 +502,7 @@
             const vals=DIMS.map(([id])=>Number(v(id)));
             // Same symmetric scale for all six; expands when any actual value exceeds 10.
             const scale=Math.max(10,...vals.map(Math.abs));
-            reportText(b,"原始累積分數  ·  左為負分，右為正分",44,119,728,26,17,"left",p.muted);
+            reportText(b,"各項能力表現  ·  左為負分，右為正分",44,119,728,26,17,"left",p.muted);
             reportText(b,"−"+scale,224,145,65,20,15,"left",p.muted);
             reportText(b,"0",342,145,36,20,15,"center",p.muted);
             reportText(b,"+"+scale,429,145,65,20,15,"right",p.muted);
@@ -518,7 +518,7 @@
                 reportText(b,val<=0?"需要注意":val>=7?"強項":"持續練習",590,y,166,27,17,"right",c,true);
                 reportText(b,p.tips[i],55,y+28,704,21,16,"left",p.muted);
             });
-            reportText(b,vals.every(x=>x>=7)?"六個面向皆達原有強項門檻（≥ 7）。請繼續保持查證習慣。":"原門檻：≤ 0 需要注意；≥ 7 為強項。未換算為百分制。",44,511,728,24,16,"left",p.muted);
+            reportText(b,vals.every(x=>x>=7)?"六項能力都是你的強項。請繼續保持查證習慣。":"看看自己的強項，也找出可以繼續練習的地方。",44,511,728,24,16,"left",p.muted);
         } else if(page===3) {
             reportText(b,"本次觸發 "+v(16)+" / 5 項隱藏後果",44,120,728,34,23,"left",p.ink,true);
             reportRiskRows().forEach((r,i)=>{
@@ -540,7 +540,7 @@
             reportText(b,"結束自評｜受騙可能性",422,139,342,32,19,"center",p.muted);
             reportText(b,["未作答","非常可能","有可能","應該不會","絕對不會"][v(55)]||"未作答",422,182,342,53,31,"center",p.ink,true);
             reportLines(b,"還記得學期開始時的看法嗎？經歷這些情境後，你是否有了不同的想法？",55,286,704,21,32,p.ink,3);
-            reportLines(b,"這是遊戲內的決策表現，不代表真實生活中的受騙機率，也不是前後測成效。",55,356,704,18,25,p.muted,3);
+            reportLines(b,"這是你在遊戲中的決策表現，不代表真實生活中的受騙機率。",55,356,704,18,25,p.muted,3);
             reportPanel(b,44,421,728,101);
             reportText(b,"把這三個動作帶回日常生活",56,429,704,30,20,"center",p.ink,true);
             reportText(b,"先停  ·  先掛斷  ·  自行查證或撥 165",56,464,704,42,26,"center",p.green,true);

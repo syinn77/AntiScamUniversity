@@ -23,6 +23,13 @@
  * @type string
  * @default 情境資料
  *
+ * @arg primaryLevel
+ * @text 主要情境關卡（0=一般圖片）
+ * @type number
+ * @min 0
+ * @max 13
+ * @default 0
+ *
  * @help
  * ScamPictureViewer.js v1.1
  * 使用方式：
@@ -37,7 +44,7 @@
  * 方向鍵移動、+/- 縮放、0 適應畫面、Enter/Esc 關閉。
  * 手機：雙指縮放、單指拖曳；保留原本按鈕操作。
  * 僅支援地圖事件，請勿由並行處理事件重複呼叫。
- * 此插件不記錄學習行為、不修改圖片或遊戲變數。
+ * 此插件不記錄學習行為、不修改圖片或遊戲變數；主要情境成功顯示並關閉時記住解鎖狀態。
  * LearningLog 的 IV/CI/VE 等指令仍由劇情事件設定。
  */
 (() => {
@@ -113,6 +120,11 @@
     }
     function close(s=active) {
         if (!s || active!==s) return;
+        // Round 4: only a successfully displayed, explicitly selected primary image unlocks the final choice.
+        if (s.ready && !s.failed && s.primaryLevel && $gameSystem) {
+            $gameSystem._asRound4Read ||= {};
+            $gameSystem._asRound4Read[s.primaryLevel] = true;
+        }
         active=null;
         s.root.remove();
         guard=2;
@@ -171,7 +183,9 @@
             const b=el("button",btncss,label); b.type="button";
             b.addEventListener("click",e=>{e.preventDefault();fn();}); return b;
         }
+        const primaryLevel=Number(args.primaryLevel || 0);
         const s={root,scene:SceneManager._scene,name:pic.name(),zoom:100,ready:false,failed:false,
+                 primaryLevel:Number.isInteger(primaryLevel) && primaryLevel>=1 && primaryLevel<=13 ? primaryLevel : 0,
                  bitmap:ImageManager.loadPicture(pic.name()),image:el("canvas","display:block;flex:none;max-width:none;max-height:none;touch-action:none;image-rendering:auto;box-shadow:0 3px 12px #0005")};
         s.minus=button("－",()=>zoomBy(s,-25));
         s.plus=button("＋",()=>zoomBy(s,25));
