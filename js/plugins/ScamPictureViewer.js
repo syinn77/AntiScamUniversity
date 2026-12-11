@@ -1,6 +1,6 @@
 /*:
  * @target MZ
- * @plugindesc v1.1 防詐大學｜情境圖片閱讀器：適應畫面、放大、拖曳、捲動
+ * @plugindesc v1.1.1 防詐大學｜情境圖片閱讀器：適應畫面、放大、拖曳、捲動
  * @author AntiScam University
  * @orderAfter AntiScamKit
  * @orderAfter LearningLog
@@ -31,7 +31,7 @@
  * @default 0
  *
  * @help
- * ScamPictureViewer.js v1.1
+ * ScamPictureViewer.js v1.1.1
  * 使用方式：
  *  1. 顯示圖片（例如 #1，Q01_Ticket）。
  *  2. 插件命令 → ScamPictureViewer → 開啟圖片閱讀模式。
@@ -51,6 +51,27 @@
     "use strict";
     const PLUGIN = "ScamPictureViewer";
     const WAIT = "scamPictureViewer";
+    // 首次劇情呈現與主動重看使用相同素材；皆可解鎖，不改動 LearningLog。
+    const PRIMARY_PICTURES = Object.freeze({
+        Q01_Post: 1,
+        Q02_Post: 2,
+        Q03_Chat: 3,
+        Q04_Mail: 4,
+        Q05_Calling: 5,
+        Q06_SMS: 6,
+        Q07_Ad: 7,
+        Q08_Ad: 8,
+        Q09_Call: 9,
+        Q10_Group: 10,
+        Q11_Chat: 11,
+        Q12_Ad: 12,
+        Q13_Call: 13
+    });
+    function primaryLevelFor(args, pictureName) {
+        const explicit = Number(args.primaryLevel || 0);
+        if (Number.isInteger(explicit) && explicit >= 1 && explicit <= 13) return explicit;
+        return Object.prototype.hasOwnProperty.call(PRIMARY_PICTURES, pictureName) ? PRIMARY_PICTURES[pictureName] : 0;
+    }
     let active = null;
     let guard = 0;
     const held = new Set();
@@ -118,10 +139,10 @@
     function zoomBy(s, delta, px, py) {
         layout(s, s.zoom+delta, px,py);
     }
-    function close(s=active) {
+    function close(s=active, completed=true) {
         if (!s || active!==s) return;
-        // Round 4: only a successfully displayed, explicitly selected primary image unlocks the final choice.
-        if (s.ready && !s.failed && s.primaryLevel && $gameSystem) {
+        // Round 4: a successfully displayed primary image unlocks the final choice, including the first story display.
+        if (completed && s.ready && !s.failed && s.primaryLevel && $gameSystem) {
             $gameSystem._asRound4Read ||= {};
             $gameSystem._asRound4Read[s.primaryLevel] = true;
         }
@@ -183,7 +204,7 @@
             const b=el("button",btncss,label); b.type="button";
             b.addEventListener("click",e=>{e.preventDefault();fn();}); return b;
         }
-        const primaryLevel=Number(args.primaryLevel || 0);
+        const primaryLevel=primaryLevelFor(args, pic.name());
         const s={root,scene:SceneManager._scene,name:pic.name(),zoom:100,ready:false,failed:false,
                  primaryLevel:Number.isInteger(primaryLevel) && primaryLevel>=1 && primaryLevel<=13 ? primaryLevel : 0,
                  bitmap:ImageManager.loadPicture(pic.name()),image:el("canvas","display:block;flex:none;max-width:none;max-height:none;touch-action:none;image-rendering:auto;box-shadow:0 3px 12px #0005")};
@@ -347,7 +368,7 @@
     };
     const _terminate=Scene_Map.prototype.terminate;
     Scene_Map.prototype.terminate=function(){
-        if(active && active.scene===this)close();
+        if(active && active.scene===this)close(active, false);
         return _terminate.apply(this,arguments);
     };
     PluginManager.registerCommand(PLUGIN,"Open",function(args){open(this,args||{});});
