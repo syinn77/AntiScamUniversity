@@ -37,6 +37,36 @@ function resumeLevel(){
 function held(){return active()&&(v(41)===1?v(54)>0:v(52)>0);}
 function hudKey(){return active()?`rescue:${v(41)}:${v(51)}:${v(53)}:${v(50)}:${v(52)}`:"";}
 function hudCols(){return v(41)===1?["咖啡廳工讀",`送餐 ${v(51)}/3`,"生活費 $"+Number(v(2)).toLocaleString("en-US")]:["圖書館工讀",`整理 ${v(53)}/4`,"生活費 $"+Number(v(2)).toLocaleString("en-US")];}
+// R5 guidance only: use the existing switches, self switches, and carried-item variables.
+function markerEvents(){
+ if(!active())return [];
+ const m=$gameMap.mapId(),done=id=>$gameSelfSwitches.value([m,id,'A']);
+ let ids=[];
+ if(m===1){
+   if(!s(55)||v(51)>=3)ids=[2];
+   else if(v(50)>0)ids=[4+v(50)];
+   else ids=[[4,56],[8,57],[9,58]].filter(([id,sw])=>s(sw)&&!done(id)).map(([id])=>id);
+ }else{
+   if(!s(59)||v(53)>=4)ids=[2];
+   else {ids=[3,4,5,6].filter(id=>!done(id));if(v(52)>0)ids.push(6+v(52));}
+ }
+ return ids.map(id=>$gameMap.event(id)).filter(e=>e&&!e._erased&&e.page());
+}
+function taskText(){
+ if(!active())return '';
+ if($gameMap.mapId()===1){
+  const n=v(51);
+  if(n>=3)return '找老闆領薪資（3/3）';
+  if(!s(55))return '找咖啡廳老闆（0/3）';
+  if(v(50)>0)return `送餐至0${v(50)}桌（${n}/3）`;
+  const ready=markerEvents().length>0;
+  return ready?`至亮起驚嘆號的櫃檯取餐（${n}/3）`:`等候下一份餐點（${n}/3）`;
+ }
+ const n=v(53),type=v(52),names=['','中文書區','英文書區','論文區','雜誌區'];
+ if(n>=4)return '找管理員領薪資（4/4）';
+ if(!s(59))return '找圖書館管理員（0/4）';
+ return type>0?`還書至${names[type]}（${n}/4）`:`拾取地板書籍（已歸還${n}/4）`;
+}
 function canReview(sc){return active()&&held()&&sc.isActive()&&!SceneManager.isSceneChanging()&&!sc.isBusy()&&!sc.isFading()&&!$gameMap.isEventRunning()&&!$gameMessage.isBusy()&&!$gamePlayer.isTransferring()&&!sc._scbOverlay&&!sc._antiCard&&!sc._antiPhone;}
 function review(sc){if(canReview(sc)&&!$gameTemp.isCommonEventReserved()){ $gameTemp.clearDestination();$gameTemp.reserveCommonEvent(76);return true;}return false;}
 function makeBitmap(text,w,h,sz){
@@ -84,5 +114,5 @@ Scene_Map.prototype.processMapTouch=function(){
  }
  return oldTouch.apply(this,arguments);
 };
-window.ScamRescue=Object.freeze({active,available:()=>choices().length>0,choose,record,rememberTone,restoreTone,resumeLevel,hudKey,hudCols});
+window.ScamRescue=Object.freeze({active,available:()=>choices().length>0,choose,record,rememberTone,restoreTone,resumeLevel,hudKey,hudCols,markerEvents,taskText});
 })();

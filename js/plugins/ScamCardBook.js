@@ -351,6 +351,52 @@
         }
         update() { super.update(); const k=String(book().owned.length); if(k!==this._stamp){this._stamp=k;this.refresh();} }
     }
+    // Round 5: a single native decision entry, placed below the existing card book.
+    const R5_ROUTES = Object.freeze({4:[1,1],3:[2,2],5:[3,1],11:[4,1],8:[5,3],9:[6,4],6:[7,3],7:[8,11],12:[9,2],10:[10,1],13:[11,2],14:[12,6],2:[13,1]});
+    function decisionRoute(){
+        const route=R5_ROUTES[$gameMap.mapId()];
+        if(!route || !$gameSwitches.value(20) || $gameSwitches.value(51) || $gameSwitches.value(route[0]))return null;
+        if(route[0]>1 && !$gameSwitches.value(route[0]-1))return null;
+        return route;
+    }
+    function decisionReady(route){
+        return !!(route && $gameSwitches.value(24+route[0]) && $gameSystem._asRound4Read?.[route[0]] &&
+            $dataCommonEvents[76+route[0]]?.list && !$gameTemp.isCommonEventReserved());
+    }
+    function decisionAllowed(s){return buttonAllowed(s) && !s._scbInputGuard && !window.LearningLog?.panelOpen();}
+    function startDecision(s,route){
+        if(!decisionAllowed(s)||!decisionReady(route)||$gameMap.isEventRunning())return false;
+        const ce=$dataCommonEvents[76+route[0]];
+        $gameTemp.clearDestination();s._touchCount=0;s.menuCalling=false;
+        // Preserve the source event context for native commands; do not log a synthetic exploration action.
+        $gameMap._interpreter.setup(ce.list,route[1]);
+        s._scbDecisionButton.hide();s._scbButton.hide();
+        Input.clear();TouchInput.clear();SoundManager.playOk();return true;
+    }
+    class DecisionButton extends Window_Base {
+        constructor(rect){super(rect);this.opacity=0;this._stamp=null;this.refresh(false);}
+        updatePadding(){this.padding=0;}
+        refresh(enabled){
+            this._stamp=enabled;
+            const b=this.contents,c=b.context,w=this.innerWidth,h=this.innerHeight;
+            b.clear();c.save();
+            function shape(x,y,width,height,r,fill){c.beginPath();if(c.roundRect)c.roundRect(x,y,width,height,r);else c.rect(x,y,width,height);c.fillStyle=fill;c.fill();}
+            shape(1,3,w-2,h-3,10,'rgba(38,49,39,0.23)');
+            shape(0,0,w-1,h-2,10,enabled?'#37634e':'#8b918a');
+            const grad=c.createLinearGradient(0,3,0,h-5);
+            grad.addColorStop(0,enabled?'#54856b':'#b6bcb4');grad.addColorStop(1,enabled?'#376a50':'#a0a89e');
+            shape(3,3,w-7,h-8,7,grad);
+            c.strokeStyle=enabled?'#e6f3e6':'#e0e5df';c.lineWidth=1.8;c.lineCap='round';c.lineJoin='round';
+            const x=17,y=18;
+            if(enabled){c.beginPath();c.moveTo(x-4,y);c.lineTo(x,y+4);c.lineTo(x+7,y-5);c.stroke();}
+            else{c.strokeRect(x-4,y-1,11,9);c.beginPath();c.arc(x+1.5,y-1,4,Math.PI,0);c.stroke();}
+            c.restore();b.baseTexture.update();
+            const theme=window.AntiScam?.hudTheme;
+            if(theme)theme.text(b,'做出決定',29,0,w-38,h-2,17,'center',enabled?'#fffdf6':'#424b43');
+            else label(b,'做出決定',29,0,w-38,h-2,17,enabled?'#fffdf6':'#424b43','center');
+        }
+        setEnabled(enabled){if(this._stamp!==enabled)this.refresh(enabled);}
+    }
     // Reward uses the same content, card image loader, and scroll controls as the book.
     const REWARD = {paper:'#fffcf5',edge:'#a38a75',ink:'#503e32',muted:'#6b594a',line:'#ddcdbb',soft:'#f4ebdf',accent:'#8b6e56',white:'#ffffff'};
     function roundPanel(b,x,y,w,h,r,fill,edge=null){
@@ -484,6 +530,7 @@
         s.addChild(shade);s.addChild(layer);layer.addChild(overlay);
         s._scbOverlay=overlay;s._scbLayer=layer;s._scbShade=shade;s._scbOpeningGuard=true;
         if(s._scbButton)s._scbButton.hide();
+        if(s._scbDecisionButton)s._scbDecisionButton.hide();
         if(s._antiScamHud)s._antiScamHud.hide();
         $gameTemp.clearDestination();s._touchCount=0;s.menuCalling=false;
         if(interpreter)interpreter.setWaitMode(WAIT);
@@ -553,6 +600,8 @@
         const x=Math.max(0,right-w-Math.max(0,Number(P.buttonOffsetX)||0));
         this._scbButton=new CardButton(new Rectangle(x,6,w,40));
         this._scbButton.hide();this.addWindow(this._scbButton);
+        this._scbDecisionButton=new DecisionButton(new Rectangle(x,51,w,40));
+        this._scbDecisionButton.hide();this.addWindow(this._scbDecisionButton);
     };
     const _update=Scene_Map.prototype.update;
     Scene_Map.prototype.update=function(){
@@ -562,6 +611,17 @@
             if(TouchInput.isPressed()||Input.isPressed('ok')||Input.isPressed('cancel')||Input.isPressed('menu'))return;
             this._scbInputGuard=false;Input.clear();TouchInput.clear();return;
         }
+        const d=this._scbDecisionButton,route=decisionRoute();
+        if(d){
+            d.visible=!!route&&decisionAllowed(this);d.setEnabled(decisionReady(route));
+            if(d.visible&&TouchInput.isTriggered()){
+                const [ox,oy]=layerOffset();
+                if(hit(box(d.x,d.y,d.width,d.height),TouchInput.x-ox,TouchInput.y-oy)){
+                    if(!startDecision(this,route)){ $gameTemp.clearDestination();this._touchCount=0;TouchInput.clear();SoundManager.playBuzzer(); }
+                    return;
+                }
+            }
+        }
         const b=this._scbButton;
         if(b){b.visible=buttonAllowed(this);if(b.visible&&TouchInput.isTriggered()){
             const [ox,oy]=layerOffset();if(hit(box(b.x,b.y,b.width,b.height),TouchInput.x-ox,TouchInput.y-oy)){
@@ -570,9 +630,10 @@
         }}
         _update.apply(this,arguments);
         if(b&&!this._scbOverlay)b.visible=buttonAllowed(this);
+        if(d){const r=decisionRoute();d.visible=!!r&&decisionAllowed(this);d.setEnabled(decisionReady(r));}
     };
     const _terminate=Scene_Map.prototype.terminate;
-    Scene_Map.prototype.terminate=function(){if(this._scbOverlay)closeOverlay(this);if(this._scbButton)this._scbButton.hide();_terminate.apply(this,arguments);};
+    Scene_Map.prototype.terminate=function(){if(this._scbOverlay)closeOverlay(this);if(this._scbButton)this._scbButton.hide();if(this._scbDecisionButton)this._scbDecisionButton.hide();_terminate.apply(this,arguments);};
     const _wait=Game_Interpreter.prototype.updateWaitMode;
     Game_Interpreter.prototype.updateWaitMode=function(){if(this._waitMode===WAIT){const s=currentMap();if(s&&s._scbOverlay)return true;this._waitMode='';return false;}return _wait.apply(this,arguments);};
     function grant(id){id=Number(id);if(!valid(id))throw Error('小卡編號須為 1～13');if(!book().owned.includes(id)){book().owned.push(id);book().owned.sort((a,b)=>a-b);}return id;}

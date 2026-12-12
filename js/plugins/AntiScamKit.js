@@ -171,7 +171,10 @@
         return e ? e.event().note.match(/<target:(.+?)>/)[1] : "";
     }
     function taskText() {
+        if (window.ScamRescue?.active()) return window.ScamRescue.taskText();
         if (s(13)) return "學期結束";
+        const n=stageMaps[$gameMap.mapId()];
+        if(n && !s(n) && s(24+n)) return $gameSystem._asRound4Read?.[n] ? '探索線索或點「做出決定」' : '先查看主要情境資料';
         const state = guidance();
         if (state && state.task) return state.task;
         const phone = q01Phone();
@@ -185,12 +188,15 @@
     const stageMaps={4:1,3:2,5:3,11:4,8:5,9:6,6:7,7:8,12:9,10:10,13:11,14:12,2:13};
     function markerEvents() {
         if (!s(SW_INTRO) || !$gameMap) return [];
+        if(window.ScamRescue?.active()) return window.ScamRescue.markerEvents();
         const n=stageMaps[$gameMap.mapId()];
         if (!n || s(n)) return [];
         if (!s(24+n)) { const e=targetEvent(); return e?[e]:[]; }
+        const primaryId=({4:1,3:2,5:1,11:1,8:3,9:4,6:3,7:11,12:2,10:1,13:2,14:6,2:1})[$gameMap.mapId()];
         return $gameMap.events().filter(e=>validEvent(e) && e.page().trigger===0 &&
+          ((!$gameSystem._asRound4Read?.[n] && e.eventId()===primaryId) ||
           e.list().some(c=>c.code===357 && c.parameters[0]==="LearningLog" &&
-              ["log","decision","auxDecision"].includes(c.parameters[1])));
+              c.parameters[1]==="log" && ["IV","CI","VE","HU"].includes(c.parameters[3]?.code))));
     }
     PluginManager.registerCommand("AntiScamKit", "setTask", function(args) {
         const state = guidance(true);
