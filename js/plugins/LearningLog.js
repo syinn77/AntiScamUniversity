@@ -27,15 +27,23 @@
  *
  * @command start
  * @text 開始新遊玩紀錄
- * @desc 正常遊戲只在開始時執行一次。測試可先使用 TEST001。
+ * @desc 正常遊戲只在確認學號後執行一次。
  * @arg studentId
- * @text 研究編號（測試用）
+ * @text 學號（直接指定）
  * @type string
- * @default TEST001
+ * @default A000000000
  * @arg studentVariable
- * @text 研究編號變數（0=使用上方文字）
+ * @text 學號變數（0=使用上方文字）
  * @type variable
  * @default 0
+ *
+ * @command requestStudentId
+ * @text 輸入學號
+ * @desc 開啟文字輸入框，驗證格式後將學號存入變數。
+ * @arg studentVariable
+ * @text 學號變數
+ * @type variable
+ * @default 34
  *
  * @command level
  * @text 設定目前關卡
@@ -199,7 +207,7 @@
  * 測試版：請搭配同版 Code.gs 與安裝說明。正式研究前須實測。
  * 不變更原遊戲分數、金錢或倒數；事件中須自行埋設指令。
  * 本機保存所有紀錄；快捷鍵或地圖空閒時的資料管理按鈕開啟面板。標題可補傳上次本機資料；不支援遊戲讀檔續接。
- * 研究編號限英數、底線、連字號。使用 TEST001 測試。
+ * 正式學號格式為 A 加 9 位數字。開發測試插件僅在本機隔離模式接受 TESTDBG_ 編號。
  */
 (() => {
  'use strict';
@@ -212,7 +220,9 @@
  const clone=x=>JSON.parse(JSON.stringify(x));
  function save(){if(!session)return;try{localStorage.setItem(prefix+session.session_id,JSON.stringify(session));localStorage.setItem(prefix+'last',session.session_id);storageOK=true;}catch(e){storageOK=false;status='本機寫入失敗，請立即下載備份';console.error(e);}render();}
  function last(){if(session)return session;const k=localStorage.getItem(prefix+'last');if(!k)fail('尚無紀錄');return JSON.parse(localStorage.getItem(prefix+k));}
- function start(student){const sid=String(student||'').trim().padStart(2,'0');if(!/^(0[1-9]|[1-9][0-9])$/.test(sid))fail('研究編號須為01–99');session={student_id:sid,session_id:id(),version,started_at:new Date().toISOString(),levels:{},events:[],acked:[],completed:[]};currentLevel=0;verified=null;status='新遊玩';save();append('start');return session.session_id;}
+ function normalizeStudentId(student){return String(student??'').trim().toUpperCase();}
+ function isStudentId(student){return /^A[0-9]{9}$/.test(student);}
+ function start(student){const raw=String(student??'').trim(), sid=version==='debug-local-v1'&&!endpoint&&!classCode&&/^TESTDBG_[A-Za-z0-9_]+$/.test(raw)?raw:normalizeStudentId(raw);if(!isStudentId(sid)&&!(version==='debug-local-v1'&&!endpoint&&!classCode&&/^TESTDBG_[A-Za-z0-9_]+$/.test(sid)))fail('學號須為 A 開頭加 9 位數字');session={student_id:sid,session_id:id(),version,started_at:new Date().toISOString(),levels:{},events:[],acked:[],completed:[]};currentLevel=0;verified=null;status='新遊玩';save();append('start');return session.session_id;}
  function selfAssessment(phase,value){
   if(!session||!['pre','post'].includes(phase)||![1,2,3,4].includes(Number(value)))fail('自評格式錯誤');
   if(session.events.some(r=>r.kind==='self_assessment'&&r.detail===phase))return;
@@ -285,7 +295,7 @@
  function backup(){const d=last(),r=d.events,blob=zip({'behavior_log.csv':csv(r.filter(x=>x.code)),'decision_log.csv':csv(r.filter(x=>['AD','RD'].includes(x.code))),'financial_log.csv':csv(r.filter(x=>x.kind==='money')),'game_result.csv':csv(r.filter(x=>x.kind==='finish')),'self_assessment.csv':csv(r.filter(x=>x.kind==='self_assessment')),'behavior_sequence.txt':sequences(d),'raw_data.json':JSON.stringify(d,null,2),'upload_status.json':JSON.stringify({acked:d.acked,verified:verified,local:r.length,status},null,2)});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=d.student_id+'_'+(d.session_number?'第'+String(d.session_number).padStart(2,'0')+'次':'待確認_'+d.session_id)+'_學習歷程.zip';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);return blob;}
 
  // UI only: no change to event IDs, CSV columns, upload payload or study scoring.
- let entry=null, closeGuard=0;
+ let entry=null, closeGuard=0, studentDialog=null;
  function clearGameInput(){
   if(typeof Input!=='undefined')Input.clear();
   if(typeof TouchInput!=='undefined')TouchInput.clear();
@@ -295,6 +305,51 @@
   for(const type of ['pointerdown','pointerup','pointermove','mousedown','mouseup','mousemove','touchstart','touchmove','touchend','touchcancel','wheel','click','contextmenu','keydown','keyup']){
    el.addEventListener(type,e=>e.stopPropagation());
   }
+ }
+ // Student ID entry is a DOM form so desktop and mobile use their normal keyboard.
+ function requestStudentId(interpreter, variableId){
+  if(studentDialog)fail('學號輸入視窗已開啟');
+  const variable=Number(variableId);
+  if(!Number.isInteger(variable)||variable<1||variable>=$dataSystem.variables.length)fail('學號變數設定錯誤');
+  clearGameInput();if(entry)entry.style.display='none';
+  const root=document.createElement('div');root.id='as-student-id';
+  root.setAttribute('role','dialog');root.setAttribute('aria-modal','true');root.setAttribute('aria-labelledby','as-student-title');
+  root.style.cssText='position:fixed;top:0;left:0;right:auto;bottom:auto;width:100vw;height:100vh;margin:0;z-index:100000;box-sizing:border-box;background:rgba(32,28,24,.68);display:flex;flex-direction:column;overflow:auto;overscroll-behavior:contain;padding:14px;padding:max(14px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));font:16px/1.5 "PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif;color:#594438;touch-action:pan-y;';
+  stopGameEvents(root);
+  const form=document.createElement('form');form.style.cssText='box-sizing:border-box;width:100%;max-width:420px;min-width:0;flex:0 0 auto;margin:auto;background:#fffaf2;border:2px solid #a58b75;border-radius:16px;padding:clamp(14px,3vw,24px);box-shadow:0 12px 36px #0005;display:grid;gap:10px;';
+  form.noValidate=true;
+  const h=document.createElement('h2');h.id='as-student-title';h.textContent='請輸入你的學號';h.style.cssText='margin:0;text-align:center;font-size:22px;color:#315c49;';
+  const desc=document.createElement('p');desc.textContent='學號將用於記錄本次遊戲的學習歷程。';desc.style.margin='0';
+  const label=document.createElement('label');label.htmlFor='as-student-input';label.textContent='學號（A 開頭＋9 位數字）';label.style.fontWeight='bold';
+  const input=document.createElement('input');input.id='as-student-input';input.type='text';input.name='student_id';input.autocomplete='off';input.autocapitalize='characters';input.spellcheck=false;input.setAttribute('autocorrect','off');input.setAttribute('enterkeyhint','next');input.setAttribute('inputmode','text');input.setAttribute('aria-describedby','as-student-error');
+  input.placeholder='A + 9 位數字';input.style.cssText='box-sizing:border-box;width:100%;min-height:48px;padding:10px 12px;border:2px solid #a58b75;border-radius:8px;background:#fff;color:#242d28;font:600 20px/1.3 sans-serif;user-select:text;-webkit-user-select:text;touch-action:manipulation;';
+  const previous=normalizeStudentId($gameVariables.value(variable));if(isStudentId(previous))input.value=previous;
+  const err=document.createElement('div');err.id='as-student-error';err.setAttribute('aria-live','polite');err.style.cssText='min-height:1.5em;color:#a52e2e;font-size:14px;';
+  const button=document.createElement('button');button.type='submit';button.textContent='下一步：確認學號';button.style.cssText='box-sizing:border-box;min-height:46px;background:#38644e;color:#fffaf2;border:1px solid #31513d;border-radius:8px;font:700 17px/1.3 inherit;font-family:inherit;font-size:17px;font-weight:700;cursor:pointer;touch-action:manipulation;';
+  // Desktop/NW.js: use the full layout viewport, not visualViewport (which can
+  // lag behind window resize). On mobile follow the visible rectangle when the
+  // on-screen keyboard opens. Set BOTH dimensions explicitly on every resize.
+  const mobile=typeof Utils!=='undefined'&&Utils.isMobileDevice();
+  const viewport=mobile?window.visualViewport:null;
+  let fitFrame=0;
+  function fit(){
+   const w=window.innerWidth||document.documentElement.clientWidth;
+   const h=window.innerHeight||document.documentElement.clientHeight;
+   const v=viewport&&viewport.width>0&&viewport.height>0?viewport:null;
+   const x=v?Math.max(0,Math.min(v.offsetLeft,w-1)):0;
+   const y=v?Math.max(0,Math.min(v.offsetTop,h-1)):0;
+   root.style.left=x+'px';root.style.top=y+'px';
+   root.style.width=Math.max(1,v?Math.min(v.width,w-x):w)+'px';
+   root.style.height=Math.max(1,v?Math.min(v.height,h-y):h)+'px';
+  }
+  function scheduleFit(){fit();if(fitFrame)cancelAnimationFrame(fitFrame);fitFrame=requestAnimationFrame(()=>{fitFrame=0;if(studentDialog===root)fit();});}
+  function close(){if(studentDialog!==root)return;window.removeEventListener('resize',scheduleFit);window.removeEventListener('orientationchange',scheduleFit);if(viewport){viewport.removeEventListener('resize',scheduleFit);viewport.removeEventListener('scroll',scheduleFit);}if(fitFrame)cancelAnimationFrame(fitFrame);input.blur();root.remove();studentDialog=null;clearGameInput();closeGuard=2;}
+  form.addEventListener('submit',e=>{e.preventDefault();if(studentDialog!==root)return;const sid=normalizeStudentId(input.value);input.value=sid;if(!isStudentId(sid)){err.textContent='學號格式不正確，請輸入 A 開頭加 9 位數字。';input.setAttribute('aria-invalid','true');input.focus();return;} $gameVariables.setValue(variable,sid);close();});
+  input.addEventListener('input',()=>{err.textContent='';input.removeAttribute('aria-invalid');});
+  form.append(h,desc,label,input,err,button);root.appendChild(form);studentDialog=root;document.body.appendChild(root);window.addEventListener('resize',scheduleFit);window.addEventListener('orientationchange',scheduleFit);if(viewport){viewport.addEventListener('resize',scheduleFit);viewport.addEventListener('scroll',scheduleFit);}scheduleFit();
+  interpreter.setWaitMode('asStudentId');
+  // Desktop gets keyboard focus. On mobile, tapping the field opens the keyboard.
+  if(!mobile)input.focus({preventScroll:true});
  }
  function hasLocal(){
   try { const d=last();return !!(d&&Array.isArray(d.events)); }catch(e){return false;}
@@ -338,7 +393,7 @@
    document.body.appendChild(entry);
   }
   const canvas=Graphics._canvas;
-  const allowed=!panel&&canvas&&manualAllowed();
+  const allowed=!panel&&!studentDialog&&canvas&&manualAllowed();
   if(!allowed){entry.style.display='none';return;}
   const r=canvas.getBoundingClientRect();
   entry.style.display='block';
@@ -355,7 +410,7 @@
  }
  function render(){
   if(!panel)return;let d;try{d=last();}catch{}
-  panel.querySelector('pre').textContent=d?`研究編號：${d.student_id}\n遊玩次數：${d.session_number?'第 '+String(d.session_number).padStart(2,'0')+' 次':'待雲端確認'}\n遊玩狀態：${d.completed.length===13&&d.events.some(r=>r.kind==='finish')?'完整通關':'尚未完成'}\n本機紀錄：${d.events.length} 筆\n後端確認筆數：${d.acked.length} 筆\n本次完整核對：${verified?.sessionId===d.session_id&&verified.count===d.events.length?'通過（後端回覆）':'未確認'}\n待上傳：${d.events.length-d.acked.length} 筆\n完成關卡：${d.completed.length}/13\n本機儲存：${storageOK?'正常':'失敗，請立即匯出'}\n${status}`:'尚無遊玩資料';
+  panel.querySelector('pre').textContent=d?`${isStudentId(d.student_id)?'學號':'研究編號'}：${d.student_id}\n遊玩次數：${d.session_number?'第 '+String(d.session_number).padStart(2,'0')+' 次':'待雲端確認'}\n遊玩狀態：${d.completed.length===13&&d.events.some(r=>r.kind==='finish')?'完整通關':'尚未完成'}\n本機紀錄：${d.events.length} 筆\n後端確認筆數：${d.acked.length} 筆\n本次完整核對：${verified?.sessionId===d.session_id&&verified.count===d.events.length?'通過（後端回覆）':'未確認'}\n待上傳：${d.events.length-d.acked.length} 筆\n完成關卡：${d.completed.length}/13\n本機儲存：${storageOK?'正常':'失敗，請立即匯出'}\n${status}`:'尚無遊玩資料';
   for(const b of panel.querySelectorAll('button[data-sync]'))b.disabled=busy||!d;
   panel.querySelector('button[data-backup]').disabled=!d;
   const c=panel.querySelector('button[data-close]');c.disabled=false;c.textContent=busy?'關閉（繼續同步）':'關閉';
@@ -390,16 +445,16 @@
  // Event commands that open the final panel retain their existing interpreter wait mode.
  const _updateScene=SceneManager.updateScene;
  SceneManager.updateScene=function(){
-  if(panel){if(entry)entry.style.display='none';return;}
+  if(panel||studentDialog){if(entry)entry.style.display='none';return;}
   if(closeGuard>0){closeGuard--;clearGameInput();return;}
   _updateScene.apply(this,arguments);updateEntry();
  };
  const cmd=(n,fn)=>PluginManager.registerCommand(name,n,function(a){try{fn.call(this,a);}catch(e){status=e.message;console.error('[LearningLog]',e);if(typeof alert==='function')alert('LearningLog: '+e.message);}});
  const arg=(a,key,vkey)=>Number(a[vkey])>0?$gameVariables.value(Number(a[vkey])):a[key];
- cmd('start',a=>start(arg(a,'studentId','studentVariable')));cmd('level',a=>level(a.level));cmd('log',a=>log(a.code,a.detail,a.trigger||'player'));cmd('decision',a=>decision(a.code,a.choice,a.detail,a.score,a.trigger||'player'));cmd('auxDecision',a=>auxDecision(Number(a.result),a.detail));cmd('retry',retry);cmd('export',backup);cmd('upload',()=>sync(false));cmd('check',function(){show();this.setWaitMode('asLogPanel');});cmd('endLevel',endLevel);cmd('finish',function(a){finish(arg(a,'score','scoreVariable'),arg(a,'balance','balanceVariable'));this.setWaitMode('asLogPanel');});cmd('money',a=>money(a.kind,arg(a,'amount','amountVariable'),String(a.detail||'')+(Number(a.requestedVariable)>0?'; requested='+$gameVariables.value(Number(a.requestedVariable)):'')));
+ cmd('requestStudentId',function(a){requestStudentId(this,a.studentVariable);});cmd('start',a=>start(arg(a,'studentId','studentVariable')));cmd('level',a=>level(a.level));cmd('log',a=>log(a.code,a.detail,a.trigger||'player'));cmd('decision',a=>decision(a.code,a.choice,a.detail,a.score,a.trigger||'player'));cmd('auxDecision',a=>auxDecision(Number(a.result),a.detail));cmd('retry',retry);cmd('export',backup);cmd('upload',()=>sync(false));cmd('check',function(){show();this.setWaitMode('asLogPanel');});cmd('endLevel',endLevel);cmd('finish',function(a){finish(arg(a,'score','scoreVariable'),arg(a,'balance','balanceVariable'));this.setWaitMode('asLogPanel');});cmd('money',a=>money(a.kind,arg(a,'amount','amountVariable'),String(a.detail||'')+(Number(a.requestedVariable)>0?'; requested='+$gameVariables.value(Number(a.requestedVariable)):'')));
  const _wait=Game_Interpreter.prototype.updateWaitMode;
- Game_Interpreter.prototype.updateWaitMode=function(){if(this._waitMode==='asLogPanel'){if(panel)return true;this._waitMode='';Input.clear();TouchInput.clear();return false;}return _wait.apply(this,arguments);};
- const key=String(p.hotkey??'F8');document.addEventListener('keydown',e=>{if(key&&e.key===key&&!e.repeat){e.preventDefault();e.stopImmediatePropagation();if(panel||manualAllowed())show();}},true);
+ Game_Interpreter.prototype.updateWaitMode=function(){if(this._waitMode==='asStudentId'){if(studentDialog)return true;this._waitMode='';clearGameInput();return false;}if(this._waitMode==='asLogPanel'){if(panel)return true;this._waitMode='';Input.clear();TouchInput.clear();return false;}return _wait.apply(this,arguments);};
+ const key=String(p.hotkey??'F8');document.addEventListener('keydown',e=>{if(!studentDialog&&key&&e.key===key&&!e.repeat){e.preventDefault();e.stopImmediatePropagation();if(panel||manualAllowed())show();}},true);
  const interval=Number(p.interval??30);if(interval>0&&endpoint&&classCode)setInterval(()=>{if(!busy)void syncPending();},Math.max(10,interval)*1000);
  window.addEventListener('online',()=>{if(!busy)void syncPending();});
  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!busy)void syncPending();});
